@@ -6,33 +6,50 @@
 <title>Рация — запись</title>
 <style>
 body { font-family: Arial; text-align: center; padding: 16px; background: #2c3e50; color: #fff; margin: 0; }
+#who { font-size: 15px; color: #f1c40f; margin-top: 10px; }
 #st { font-size: 17px; margin: 14px 0; min-height: 44px; }
+#timer { font-size: 26px; font-weight: bold; color: #fff; margin: 6px 0; }
 button { min-width: 150px; height: 56px; border: none; border-radius: 12px; font-size: 17px;
          font-weight: bold; color: #fff; cursor: pointer; background: #e74c3c; margin: 4px; }
 button:disabled { opacity: .45; }
 #send { background: #2ecc71; }
 #listen { background: #3498db; }
 #again { background: #16a085; }
+#done { background: #34495e; display: none; }
+.hint { font-size: 13px; color: #bdc3c7; margin-top: 12px; }
 </style>
 </head>
 <body>
 <b>🎙 Рация</b>
+<div id="who"></div>
 <div id="st">Запрашиваю доступ к микрофону...</div>
+<div id="timer"></div>
 <button id="again" style="display:none">↻ Записать заново</button>
 <button id="stopBtn" disabled>⏹ СТОП</button>
 <button id="listen" disabled>▶ Прослушать</button>
 <button id="send" disabled>📤 В эфир</button>
+<button id="done" onclick="window.close(); this.style.display='none'">Готово</button>
+<div class="hint" id="micHint"></div>
 <script>
 // ★★★ ВПИШИТЕ СЮДА АДРЕС ВАШЕГО ПРИЛОЖЕНИЯ (заканчивается на /exec) ★★★
 var SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxWKe1QLDZQVkLr-bL2cLmE1UFfJdJmZzEu0JSShjf9X2yiHVeEjO8264jqX_arOM3zmg/exec';
 
+// Максимальная длина записи, секунд (страховка от «забытой» кнопки)
+var MAX_SECONDS = 120;
+
 var MY_NAME = new URLSearchParams(location.search).get('user') || 'водитель';
 var rec = null, chunks = [], stream = null, blob = null, prev = null;
+var secTimer = null, seconds = 0;
 var st = document.getElementById('st');
+var who = document.getElementById('who');
+var tm = document.getElementById('timer');
 var sb = document.getElementById('stopBtn');
 var li = document.getElementById('listen');
 var sd = document.getElementById('send');
 var ag = document.getElementById('again');
+var micHint = document.getElementById('micHint');
+
+who.textContent = 'Вы в эфире как: ' + MY_NAME;
 
 function begin() {
   if (!navigator.mediaDevices || !window.MediaRecorder) {
@@ -51,6 +68,8 @@ function begin() {
     rec.ondataavailable = function(e) { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = function() {
       stream.getTracks().forEach(function(t) { t.stop(); });
+      clearInterval(secTimer);
+      tm.textContent = '';
       blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
       st.textContent = 'Записано. Прослушайте или сразу в эфир';
       li.disabled = false;
@@ -58,18 +77,33 @@ function begin() {
       sb.disabled = true;
       ag.style.display = 'inline-block';
     };
+    // Записываем ТОЛЬКО микрофон — никаких объявлений и голосов сюда не попадает
     rec.start();
+    seconds = 0;
+    tm.textContent = '0 сек';
+    secTimer = setInterval(function() {
+      seconds++;
+      tm.textContent = seconds + ' сек';
+      if (seconds >= MAX_SECONDS) { rec.stop(); }
+    }, 1000);
     st.textContent = '🔴 Идёт запись... говорите';
     sb.disabled = false;
     ag.style.display = 'none';
   }).catch(function(e) {
-    st.textContent = 'Нет доступа к микрофону: ' + (e && e.name ? e.name : e);
+    st.textContent = 'Нет доступа к микрофону';
+    micHint.innerHTML = 'Нажмите на 🔒 (замок) в адресной строке сверху → «Разрешения» → ' +
+      '«Микрофон» → Разрешить, затем обновите страницу.';
+    if (e && e.name) st.textContent += ' (' + e.name + ')';
   });
 }
 begin();
 
 sb.onclick = function() { if (rec && rec.state === 'recording') rec.stop(); };
-ag.onclick = function() { li.textContent = '▶ Прослушать'; begin(); };
+ag.onclick = function() {
+  li.textContent = '▶ Прослушать';
+  if (prev) { prev.pause(); prev = null; }
+  begin();
+};
 
 li.onclick = function() {
   if (!blob) return;
@@ -83,6 +117,7 @@ li.onclick = function() {
 sd.onclick = function() {
   if (!blob) return;
   sd.disabled = true;
+  li.disabled = true;
   st.textContent = 'Отправляем в эфир...';
   var fr = new FileReader();
   fr.onload = function(ev) {
@@ -100,9 +135,11 @@ sd.onclick = function() {
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: payload
     }).catch(function() { /* ошибки сети не блокируют попытку */ });
-    // Запрос уходит без подтверждения — показываем успех и закрываемся
-    st.textContent = 'Передано в эфир ✓ Окно закроется';
-    setTimeout(function() { window.close(); }, 1500);
+    st.textContent = 'Передано в эфир ✓';
+    document.getElementById('done').style.display = 'inline-block';
+    setTimeout(function() {
+      try { window.close(); } catch (e) {}
+    }, 1500);
   };
   fr.readAsDataURL(blob);
 };
